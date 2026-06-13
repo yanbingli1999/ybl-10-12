@@ -1,4 +1,4 @@
-import type { Breed, Herb, Prescription, DiseaseType, Staff } from "@/types/game";
+import type { Breed, Herb, Prescription, DiseaseType, Staff, SpiritTideDay, SpiritTideLevel, HerbPriceModifier } from "@/types/game";
 
 export const DISEASE_SYMPTOMS: Record<DiseaseType, string[]> = {
   fever: ["体温偏高", "无精打采", "食欲不振", "鼻子发干", "魔力发热"],
@@ -438,3 +438,195 @@ export const NOTES_FAIL = [
   "只得转往大城市的高级诊所求治。",
   "灵兽对这里产生了阴影，不愿再踏入半步。",
 ];
+
+export const SPIRIT_TIDE_NAMES: Record<SpiritTideLevel, string> = {
+  ebbing: "灵气退潮",
+  low: "灵气低迷",
+  normal: "灵气平和",
+  high: "灵气充沛",
+  surge: "灵潮涌动",
+};
+
+export const SPIRIT_TIDE_EMOJI: Record<SpiritTideLevel, string> = {
+  ebbing: "🌑",
+  low: "🌘",
+  normal: "🌗",
+  high: "🌖",
+  surge: "🌕",
+};
+
+export const SPIRIT_TIDE_COLORS: Record<SpiritTideLevel, string> = {
+  ebbing: "text-gray-500",
+  low: "text-blue-400",
+  normal: "text-green-500",
+  high: "text-purple-500",
+  surge: "text-amber-500",
+};
+
+export const SPIRIT_TIDE_BG: Record<SpiritTideLevel, string> = {
+  ebbing: "bg-gray-100 border-gray-300",
+  low: "bg-blue-50 border-blue-200",
+  normal: "bg-green-50 border-green-200",
+  high: "bg-purple-50 border-purple-200",
+  surge: "bg-amber-50 border-amber-300",
+};
+
+const ELEMENT_TO_DISEASES: Record<string, DiseaseType[]> = {
+  fire: ["fever", "mana_disorder"],
+  water: ["cold", "dehydration"],
+  wood: ["poisoning", "allergy"],
+  thunder: ["mana_disorder", "fracture"],
+  earth: ["fatigue", "parasite"],
+  light: ["fatigue", "allergy"],
+  dark: ["curse", "poisoning"],
+};
+
+const DISEASE_ELEMENTS: Record<DiseaseType, string> = {
+  fever: "fire",
+  cold: "water",
+  poisoning: "wood",
+  fatigue: "earth",
+  fracture: "earth",
+  mana_disorder: "thunder",
+  curse: "dark",
+  parasite: "earth",
+  dehydration: "water",
+  allergy: "wood",
+};
+
+function spiritValueToLevel(value: number): SpiritTideLevel {
+  if (value <= 20) return "ebbing";
+  if (value <= 40) return "low";
+  if (value <= 60) return "normal";
+  if (value <= 80) return "high";
+  return "surge";
+}
+
+function generateSpiritValue(prevValue: number, day: number): number {
+  const baseNoise = (Math.sin(day * 0.7) + Math.cos(day * 0.3)) * 15;
+  const randomDrift = (Math.random() - 0.5) * 20;
+  const trendToMean = (50 - prevValue) * 0.1;
+  let newValue = prevValue + baseNoise + randomDrift + trendToMean;
+  return Math.max(5, Math.min(95, Math.round(newValue)));
+}
+
+function generateCommonDiseases(spiritLevel: SpiritTideLevel, spiritValue: number): DiseaseType[] {
+  const diseasePool: DiseaseType[] = [];
+  const elements = ["fire", "water", "wood", "thunder", "earth", "light", "dark"];
+
+  const dominantElement = elements[Math.floor((spiritValue / 100) * elements.length) % elements.length];
+  const secondaryElement = elements[Math.floor(((spiritValue + 33) / 100) * elements.length) % elements.length];
+
+  ELEMENT_TO_DISEASES[dominantElement].forEach(d => diseasePool.push(d));
+  ELEMENT_TO_DISEASES[secondaryElement].forEach(d => {
+    if (!diseasePool.includes(d)) diseasePool.push(d);
+  });
+
+  if (spiritLevel === "surge") {
+    diseasePool.push("mana_disorder");
+  } else if (spiritLevel === "ebbing") {
+    diseasePool.push("fatigue");
+  }
+
+  const unique = [...new Set(diseasePool)];
+  return unique.slice(0, 3);
+}
+
+function generateRareBeastChance(spiritLevel: SpiritTideLevel): number {
+  switch (spiritLevel) {
+    case "ebbing": return 0.02;
+    case "low": return 0.05;
+    case "normal": return 0.1;
+    case "high": return 0.2;
+    case "surge": return 0.35;
+  }
+}
+
+function generateHerbPriceModifiers(spiritLevel: SpiritTideLevel, commonDiseases: DiseaseType[]): HerbPriceModifier[] {
+  const modifiers: HerbPriceModifier[] = [];
+  const relevantHerbs = new Set<string>();
+
+  commonDiseases.forEach(disease => {
+    const presc = PRESCRIPTIONS.find(p => p.disease === disease);
+    if (presc) {
+      presc.herbIds.forEach(hid => relevantHerbs.add(hid));
+    }
+  });
+
+  let baseMultiplier = 1;
+  switch (spiritLevel) {
+    case "surge": baseMultiplier = 1.25; break;
+    case "high": baseMultiplier = 1.1; break;
+    case "normal": baseMultiplier = 1; break;
+    case "low": baseMultiplier = 0.9; break;
+    case "ebbing": baseMultiplier = 0.75; break;
+  }
+
+  HERBS.forEach(herb => {
+    let mult = baseMultiplier;
+    if (relevantHerbs.has(herb.id)) {
+      mult *= 1.15;
+    }
+    mult += (Math.random() - 0.5) * 0.1;
+    mult = Math.max(0.6, Math.min(1.6, Math.round(mult * 100) / 100));
+    modifiers.push({ herbId: herb.id, multiplier: mult });
+  });
+
+  return modifiers;
+}
+
+function generateSpiritTideDescription(level: SpiritTideLevel, diseases: DiseaseType[], rareChance: number): string {
+  const levelDesc: Record<SpiritTideLevel, string> = {
+    ebbing: "灵气稀薄，灵兽活力下降",
+    low: "灵气偏少，来访客人较少",
+    normal: "灵气平稳，诸事如常",
+    high: "灵气充沛，灵兽活跃度上升",
+    surge: "灵潮大盛，珍稀灵兽频现",
+  };
+
+  const diseaseNames = diseases.map(d => DISEASE_NAMES[d]).slice(0, 2).join("、");
+  const rareText = rareChance >= 0.2 ? "稀有灵兽来访概率较高" : rareChance >= 0.1 ? "偶有稀有灵兽到访" : "稀有灵兽较为罕见";
+
+  return `${levelDesc[level]}。今日多发${diseaseNames}等症。${rareText}。`;
+}
+
+export function generateSpiritTideDay(day: number, prevSpiritValue: number = 50): SpiritTideDay {
+  const spiritValue = generateSpiritValue(prevSpiritValue, day);
+  const spiritLevel = spiritValueToLevel(spiritValue);
+  const commonDiseases = generateCommonDiseases(spiritLevel, spiritValue);
+  const rareBeastChance = generateRareBeastChance(spiritLevel);
+  const herbPriceModifiers = generateHerbPriceModifiers(spiritLevel, commonDiseases);
+  const description = generateSpiritTideDescription(spiritLevel, commonDiseases, rareBeastChance);
+
+  return {
+    day,
+    spiritLevel,
+    spiritValue,
+    commonDiseases,
+    rareBeastChance,
+    herbPriceModifiers,
+    description,
+  };
+}
+
+export function generateInitialSpiritTideCalendar(days: number = 7): SpiritTideDay[] {
+  const calendar: SpiritTideDay[] = [];
+  let prevValue = 50;
+  for (let i = 1; i <= days; i++) {
+    const dayData = generateSpiritTideDay(i, prevValue);
+    calendar.push(dayData);
+    prevValue = dayData.spiritValue;
+  }
+  return calendar;
+}
+
+export function getHerbPrice(herb: Herb, modifiers: HerbPriceModifier[]): number {
+  const mod = modifiers.find(m => m.herbId === herb.id);
+  if (!mod) return herb.price;
+  return Math.max(1, Math.round(herb.price * mod.multiplier));
+}
+
+export function getDiseaseWeight(disease: DiseaseType, commonDiseases: DiseaseType[]): number {
+  if (commonDiseases.includes(disease)) return 2.5;
+  return 1;
+}

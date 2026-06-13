@@ -2,6 +2,7 @@ import { useState } from "react";
 import { WaitingQueue } from "@/components/WaitingQueue";
 import { BedGrid } from "@/components/BedGrid";
 import { InventoryPanel } from "@/components/InventoryPanel";
+import { SpiritTideCalendar } from "@/components/SpiritTideCalendar";
 import { TreatmentModal } from "@/components/TreatmentModal";
 import { useGameStore } from "@/store/gameStore";
 import type { Bed } from "@/types/game";
@@ -35,7 +36,7 @@ export default function ClinicPage() {
             <WaitingQueue />
           </div>
         </div>
-        <div className="lg:col-span-6 h-full overflow-y-auto space-y-4 pr-1">
+        <div className="lg:col-span-5 h-full overflow-y-auto space-y-4 pr-1">
           <BedGrid onBedClick={handleBedClick} />
 
           <div className="card p-4">
@@ -49,6 +50,7 @@ export default function ClinicPage() {
               <li>再在<span className="font-semibold text-clinic-deep">治疗区</span>点击一张空闲的床位</li>
               <li>在诊断弹窗中观察症状 → 选择合适的药材配方（最多3味）→ 可分配护理员</li>
               <li>点击「开始治疗」，治疗完成后点击床位领取诊金或处理失败</li>
+              <li>查看<span className="font-semibold text-purple-700">灵潮日历</span>预知疾病与价格，提前囤药调整节奏</li>
               <li>药材不够时在右侧仓库采购，每晚 24:00 自动结算日薪</li>
             </ol>
             <div className="mt-3 p-2 rounded-lg bg-clinic-amber/10 border border-clinic-amber/30 text-[11px] text-clinic-deep">
@@ -57,8 +59,13 @@ export default function ClinicPage() {
             </div>
           </div>
         </div>
-        <div className="lg:col-span-3 h-full overflow-hidden">
-          <InventoryPanel />
+        <div className="lg:col-span-4 h-full flex flex-col gap-4 overflow-hidden">
+          <div className="flex-shrink-0" style={{ height: "45%" }}>
+            <SpiritTideCalendar />
+          </div>
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <InventoryPanel />
+          </div>
         </div>
       </div>
 

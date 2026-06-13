@@ -13,6 +13,7 @@ import type {
   WeatherType,
   Prescription,
   TreatmentResult,
+  SpiritTideDay,
 } from "@/types/game";
 import {
   BREEDS,
@@ -26,6 +27,11 @@ import {
   NOTES_SUCCESS,
   NOTES_FAIL,
   DISEASE_NAMES,
+  generateSpiritTideDay,
+  generateInitialSpiritTideCalendar,
+  getHerbPrice,
+  getDiseaseWeight,
+  SPIRIT_TIDE_NAMES,
 } from "@/data/gameData";
 
 const DISEASE_TYPES: DiseaseType[] = [
@@ -54,9 +60,35 @@ function randomInt(min: number, max: number): number {
   return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
-export function generateRandomBeast(day: number, time: number): Beast {
-  const breed = rand(BREEDS.filter(b => b.rarity <= Math.min(5, 2 + Math.floor(day / 5))));
-  const disease = rand(DISEASE_TYPES);
+export function generateRandomBeast(day: number, time: number, spiritTideDay?: SpiritTideDay): Beast {
+  let breedPool = BREEDS.filter(b => b.rarity <= Math.min(5, 2 + Math.floor(day / 5)));
+  
+  if (spiritTideDay && spiritTideDay.rareBeastChance > 0) {
+    if (Math.random() < spiritTideDay.rareBeastChance) {
+      const rareBreeds = BREEDS.filter(b => b.rarity >= 3);
+      if (rareBreeds.length > 0) {
+        breedPool = rareBreeds;
+      }
+    }
+  }
+  
+  const breed = rand(breedPool);
+  
+  let disease: DiseaseType;
+  if (spiritTideDay && spiritTideDay.commonDiseases.length > 0) {
+    const weights = DISEASE_TYPES.map(d => getDiseaseWeight(d, spiritTideDay.commonDiseases));
+    const totalWeight = weights.reduce((a, b) => a + b, 0);
+    let r = Math.random() * totalWeight;
+    let idx = 0;
+    for (let i = 0; i < weights.length; i++) {
+      r -= weights[i];
+      if (r <= 0) { idx = i; break; }
+    }
+    disease = DISEASE_TYPES[idx];
+  } else {
+    disease = rand(DISEASE_TYPES);
+  }
+  
   const sevIdx = Math.min(3, Math.floor(Math.random() * Math.min(4, 1 + Math.floor(day / 4))));
   const severity = SEVERITIES[sevIdx].sev;
   const allSyms = DISEASE_SYMPTOMS[disease];
@@ -119,6 +151,7 @@ export interface GameState {
   selectedBeastId: string | null;
   selectedBedId: string | null;
   lastBeastSpawn: number;
+  spiritTideCalendar: SpiritTideDay[];
 
   // Actions
   togglePause: () => void;
@@ -182,6 +215,7 @@ function buildInitialState() {
     selectedBeastId: null,
     selectedBedId: null,
     lastBeastSpawn: 8,
+    spiritTideCalendar: generateInitialSpiritTideCalendar(7),
   };
 }
 
@@ -218,10 +252,11 @@ export const useGameStore = create<GameState>()(
       },
 
       _spawnInitialBeasts: () => {
-        const { currentDay, currentTime } = get();
+        const { currentDay, currentTime, spiritTideCalendar } = get();
+        const todayTide = spiritTideCalendar.find(d => d.day === currentDay);
         const initial: Beast[] = [];
         const count = randomInt(1, 2);
-        for (let i = 0; i < count; i++) initial.push(generateRandomBeast(currentDay, currentTime));
+        for (let i = 0; i < count; i++) initial.push(generateRandomBeast(currentDay, currentTime, todayTide));
         set({ waitingQueue: initial });
       },
 
@@ -242,8 +277,10 @@ export const useGameStore = create<GameState>()(
       purchaseHerb: (herbId, qty) => {
         const herb = HERBS.find(h => h.id === herbId);
         if (!herb) return;
-        const totalCost = herb.price * qty;
         const s = get();
+        const todayTide = s.spiritTideCalendar.find(d => d.day === s.currentDay);
+        const currentPrice = todayTide ? getHerbPrice(herb, todayTide.herbPriceModifiers) : herb.price;
+        const totalCost = currentPrice * qty;
         if (s.money < totalCost) {
           s.addNotification("error", "金钱不足，无法采购药材");
           return;
@@ -252,7 +289,7 @@ export const useGameStore = create<GameState>()(
           money: st.money - totalCost,
           inventory: { ...st.inventory, [herbId]: (st.inventory[herbId] ?? 0) + qty },
         }));
-        get()._addTransaction("expense", "药材采购", totalCost, `采购 ${herb.name} x${qty}`);
+        get()._addTransaction("expense", "药材采购", totalCost, `采购 ${herb.name} x${qty} (单价${currentPrice}金)`);
         get().addNotification("success", `采购 ${herb.name} x${qty}，花费${totalCost}金`);
       },
 
@@ -472,6 +509,25 @@ export const useGameStore = create<GameState>()(
         const day = s.currentDay;
         const newWeather = rand(WEATHERS);
 
+        // 推进灵潮日历
+        const lastTideDay = s.spiritTideCalendar[s.spiritTideCalendar.length - 1];
+        const nextDayNum = lastTideDay ? lastTideDay.day + 1 : day + 1;
+        const prevSpiritValue = lastTideDay ? lastTideDay.spiritValue : 50;
+        const newTideDay = generateSpiritTideDay(nextDayNum, prevSpiritValue);
+        const newCalendar = [...s.spiritTideCalendar.slice(1), newTideDay];
+
+        // 获取当日灵潮对财务的影响
+        const todayTide = newCalendar.find(d => d.day === day + 1);
+        let tideBonus = 0;
+        let tideMsg = "";
+        if (todayTide) {
+          const level = todayTide.spiritLevel;
+          if (level === "surge") { tideBonus = 30; tideMsg = "灵潮涌动，生意兴隆！"; }
+          else if (level === "high") { tideBonus = 15; tideMsg = "灵气充沛，客源稳定。"; }
+          else if (level === "ebbing") { tideBonus = -25; tideMsg = "灵气退潮，门可罗雀。"; }
+          else if (level === "low") { tideBonus = -10; tideMsg = "灵气低迷，访客稀少。"; }
+        }
+
         // 天气事件
         let eventMsg = "";
         let bonusMoney = 0;
@@ -492,8 +548,9 @@ export const useGameStore = create<GameState>()(
           currentTime: 8,
           weather: newWeather,
           staff: newRelStaff,
-          money: Math.max(0, st.money - totalWage + bonusMoney),
+          money: Math.max(0, st.money - totalWage + bonusMoney + tideBonus),
           lastBeastSpawn: 8,
+          spiritTideCalendar: newCalendar,
         }));
         get()._addTransaction("expense", "员工工资", totalWage, `第${day}天员工薪资`);
         if (bonusMoney !== 0) {
@@ -504,7 +561,15 @@ export const useGameStore = create<GameState>()(
             `第${day}天结算：${eventMsg} (${bonusMoney >= 0 ? "+" : ""}${bonusMoney}金)`
           );
         }
-        get().addNotification("info", `=== 第${day}天结算 === 支付薪资${totalWage}金。${eventMsg} 新的一天开始啦！`);
+        if (tideBonus !== 0 && todayTide) {
+          get()._addTransaction(
+            tideBonus >= 0 ? "income" : "expense",
+            "灵潮影响",
+            Math.abs(tideBonus),
+            `第${day}天结算：${SPIRIT_TIDE_NAMES[todayTide.spiritLevel]} (${tideBonus >= 0 ? "+" : ""}${tideBonus}金)`
+          );
+        }
+        get().addNotification("info", `=== 第${day}天结算 === 支付薪资${totalWage}金。${eventMsg}${tideMsg ? " " + tideMsg : ""} 新的一天开始啦！`);
       },
 
       resetGame: () => {
@@ -575,9 +640,18 @@ export const useGameStore = create<GameState>()(
 
           // 3. 新灵兽生成
           if (!dayPassed && newTime >= 8 && newTime < 21) {
-            const chance = 0.25 + Math.min(0.3, state.currentDay * 0.015);
+            const todayTide = state.spiritTideCalendar.find(d => d.day === state.currentDay);
+            const baseChance = 0.25 + Math.min(0.3, state.currentDay * 0.015);
+            let chance = baseChance;
+            if (todayTide) {
+              const level = todayTide.spiritLevel;
+              if (level === "surge") chance *= 1.4;
+              else if (level === "high") chance *= 1.2;
+              else if (level === "low") chance *= 0.8;
+              else if (level === "ebbing") chance *= 0.6;
+            }
             if (newTime - state.lastBeastSpawn >= randomInt(1, 2) && Math.random() <= chance && state.waitingQueue.length < 6) {
-              const nb = generateRandomBeast(state.currentDay, newTime);
+              const nb = generateRandomBeast(state.currentDay, newTime, todayTide);
               state.waitingQueue = [...state.waitingQueue, nb];
               state.lastBeastSpawn = newTime;
               const breed = BREEDS.find(b => b.id === nb.breedId);

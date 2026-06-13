@@ -152,3 +152,20 @@ export interface Notification {
   message: string;
   timestamp: number;
 }
+
+export type SpiritTideLevel = "ebbing" | "low" | "normal" | "high" | "surge";
+
+export interface HerbPriceModifier {
+  herbId: string;
+  multiplier: number;
+}
+
+export interface SpiritTideDay {
+  day: number;
+  spiritLevel: SpiritTideLevel;
+  spiritValue: number;
+  commonDiseases: DiseaseType[];
+  rareBeastChance: number;
+  herbPriceModifiers: HerbPriceModifier[];
+  description: string;
+}
